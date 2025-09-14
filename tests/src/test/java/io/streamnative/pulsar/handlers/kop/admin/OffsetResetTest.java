@@ -26,9 +26,11 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import lombok.Cleanup;
@@ -52,9 +54,9 @@ import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.MessageId;
 import org.apache.pulsar.client.api.Reader;
 import org.apache.pulsar.client.api.Schema;
+import org.awaitility.Awaitility;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
-import org.testng.annotations.Ignore;
 import org.testng.annotations.Test;
 
 /**
@@ -177,9 +179,8 @@ public class OffsetResetTest extends KopProtocolHandlerTestBase {
     }
 
     @Test(timeOut = 30000)
-    @Ignore
     public void testLessThanStartOffset() throws Exception {
-        final String topic = "persistent://public/default/test-reset-offset-topic";
+        final String topic = "public/default/test-reset-offset-topic";
         final String group = "test-reset-offset-groupid";
         final int numPartitions = 1;
 
@@ -238,10 +239,11 @@ public class OffsetResetTest extends KopProtocolHandlerTestBase {
         managedLedgerConfig.setMaxEntriesPerLedger(1);
         managedLedgerConfig.setMinimumRolloverTime(0, TimeUnit.MILLISECONDS);
         managedLedgerConfig.setMaximumRolloverTime(2, TimeUnit.MILLISECONDS);
-        managedLedgerConfig.setRetentionTime(2, TimeUnit.MILLISECONDS);
+        managedLedgerConfig.setRetentionTime(0, TimeUnit.MILLISECONDS);
         managedLedger.setConfig(managedLedgerConfig);
 
-        log.info("current ledger ids: {}", managedLedger.getLedgersInfo().keySet());
+        Set<Long> oldLedgerIds = new HashSet<>(managedLedger.getLedgersInfo().keySet());
+        log.info("current ledger ids: {}", oldLedgerIds);
 
         if (log.isDebugEnabled()) {
             log.debug("minimumRolloverTimeMs:{}, maximumRolloverTimeMs:{}",
@@ -253,8 +255,12 @@ public class OffsetResetTest extends KopProtocolHandlerTestBase {
         }
 
         managedLedger.rollCurrentLedgerIfFull();
-        managedLedger.trimConsumedLedgersInBackground(Futures.NULL_PROMISE);
-        Thread.sleep(1000);
+        Awaitility.await().atMost(Duration.ofSeconds(1))
+                .until(() -> {
+                    managedLedger.trimConsumedLedgersInBackground(Futures.NULL_PROMISE);
+                    return managedLedger.getLedgersInfo().keySet().stream()
+                            .noneMatch(oldLedgerIds::contains);
+                });
         log.info("current ledger ids: {}", managedLedger.getLedgersInfo().keySet());
         log.info("finish deleting some ledgers");
 
